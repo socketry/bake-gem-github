@@ -162,8 +162,48 @@ describe Bake::Gem::GitHub::TrustedPublisher do
 			expect(client.api_key).to be == "named-token"
 		end
 		
-		it "creates a scoped, expiring session key without reading or writing saved credentials" do
-			expect(::Gem.configuration).not.to receive(:api_keys)
+		it "uses the saved RubyGems key" do
+			expect(::Gem.configuration).to receive(:api_keys).and_return({})
+			expect(::Gem.configuration).to receive(:rubygems_api_key).and_return("saved-token")
+			
+			expect(client.api_key).to be == "saved-token"
+		end
+		
+		it "uses the saved key for the RubyGems host" do
+			expect(::Gem.configuration).to receive(:api_keys).twice.and_return({"https://rubygems.org" => "host-token"})
+			
+			expect(client.api_key).to be == "host-token"
+		end
+		
+		it "adds the trusted publisher scope to a saved key which lacks it" do
+			expect(::Gem.configuration).to receive(:api_keys).and_return({})
+			expect(::Gem.configuration).to receive(:rubygems_api_key).and_return("saved-token")
+			expect(::Gem.configuration).not.to receive(:rubygems_api_key=)
+			expect(::Gem.configuration).not.to receive(:set_api_key)
+			mock(client) do |wrapper|
+				wrapper.replace(:say){}
+				wrapper.replace(:ask){"maintainer@example.com"}
+				wrapper.replace(:ask_for_password){"test-password"}
+			end
+			responses.push(
+				response("403", "The API key doesn't have access"),
+				response("200", "Scope updated"),
+				response("200", "[]")
+			)
+			
+			expect(client.status).to be == {configured: false, publisher: nil}
+			expect(requests.map(&:path)).to be == [path, "/api/v1/api_key", path]
+			expect(requests[1].method).to be == "PUT"
+			params = URI.decode_www_form(requests[1].body).to_h
+			
+			expect(params).to be == {"api_key" => "saved-token", "configure_trusted_publishers" => "true"}
+			expect(requests.first["Authorization"]).to be == "saved-token"
+			expect(requests.last["Authorization"]).to be == "saved-token"
+		end
+		
+		it "creates a scoped, expiring session key without writing saved credentials when none is saved" do
+			expect(::Gem.configuration).to receive(:api_keys).and_return({})
+			expect(::Gem.configuration).to receive(:rubygems_api_key).and_return(nil)
 			expect(::Gem.configuration).not.to receive(:rubygems_api_key=)
 			expect(::Gem.configuration).not.to receive(:set_api_key)
 			mock(client) do |wrapper|
