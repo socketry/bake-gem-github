@@ -75,10 +75,10 @@ module Bake
 					return {created: true, publisher: publisher}
 				end
 				
-				# Use the session key or an explicitly supplied credential, leaving the default push key alone.
+				# Use the session key, or the RubyGems credential: `GEM_HOST_API_KEY`, the key selected with `key`, or the saved key for RubyGems.org. If a saved key lacks the trusted publisher scope, RubyGems offers to add it.
 				# @returns [String | Nil] The API key used for this session.
 				def api_key
-					@api_key || ENV["GEM_HOST_API_KEY"] || (options[:key] && verify_api_key(options[:key]))
+					@api_key || super
 				end
 				
 				# Keep newly issued credentials in memory rather than changing the user's credentials file.

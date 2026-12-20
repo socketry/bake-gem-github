@@ -56,7 +56,7 @@ bundle exec bake gem:github:setup:publisher
 
 The task reads the gem name from its gemspec and the owner/repository and environment from `config/release.yaml`. It registers the **`release-publish.yaml`** workflow with the configured environment (**`rubygems`** by default). An exact existing match is reused, so reruns do not create duplicate registrations. Other publishers are preserved; the task does not remove or replace them.
 
-Without an explicitly supplied API key, the task prompts for RubyGems credentials and any required MFA verification. It requests a key with only the `configure_trusted_publishers` scope, expiring after 15 minutes, and keeps it in memory. It does not read or overwrite your default saved push key. To use an existing key with this scope, supply `GEM_HOST_API_KEY` or select a named RubyGems credential with `key=publisher`. Registration and the optional plan check also accept `otp=123456` or `GEM_HOST_OTP_CODE` when needed.
+The task uses your RubyGems credentials in the same order as `gem` commands: `GEM_HOST_API_KEY`, a named credential selected with `key=publisher`, then your saved key for RubyGems.org. If that key lacks the `configure_trusted_publishers` scope, RubyGems prompts for your credentials once and adds the scope to it, so later runs don't prompt. Without any saved key, the task prompts for RubyGems credentials and any required MFA verification, requests a key with only the `configure_trusted_publishers` scope, expiring after 15 minutes, and keeps it in memory without saving it. Registration and the optional plan check also accept `otp=123456` or `GEM_HOST_OTP_CODE` when needed.
 
 To check registration without creating a publisher:
 
