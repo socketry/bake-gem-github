@@ -1,6 +1,6 @@
 # Releases
 
-## Unreleased
+## v0.7.1
 
   - `gem:github:setup:publisher` and `gem:github:setup:plan publisher=true` use your saved RubyGems key when no `GEM_HOST_API_KEY` or `key` is given, instead of always signing in for a temporary key. If the saved key lacks the `configure_trusted_publishers` scope, RubyGems offers to add it once. A temporary in-memory key is still used when no key is saved.
 

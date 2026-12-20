@@ -24,6 +24,10 @@ Please see the [project documentation](https://socketry.github.io/bake-gem-githu
 
 Please see the [project releases](https://socketry.github.io/bake-gem-github/releases/index) for all releases.
 
+### v0.7.1
+
+  - `gem:github:setup:publisher` and `gem:github:setup:plan publisher=true` use your saved RubyGems key when no `GEM_HOST_API_KEY` or `key` is given, instead of always signing in for a temporary key. If the saved key lacks the `configure_trusted_publishers` scope, RubyGems offers to add it once. A temporary in-memory key is still used when no key is saved.
+
 ### v0.7.0
 
   - Remove RubyGems certificate signing and its private-key requirement. Publishing always builds unsigned gems and verifies Sigstore and GitHub provenance attestations.
@@ -66,11 +70,6 @@ Please see the [project releases](https://socketry.github.io/bake-gem-github/rel
 ### v0.0.5
 
   - Preserve and recover release files even when GitHub's release list is stale.
-
-### v0.0.4
-
-  - Preserve verified release files in a draft GitHub release before uploading to RubyGems, so reruns can recover when Actions artifacts disappear.
-  - Wait for RubyGems registry propagation before finalizing releases.
 
 ## Contributing
 
