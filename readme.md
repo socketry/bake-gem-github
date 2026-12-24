@@ -24,6 +24,11 @@ Please see the [project documentation](https://socketry.github.io/bake-gem-githu
 
 Please see the [project releases](https://socketry.github.io/bake-gem-github/releases/index) for all releases.
 
+### v0.8.0
+
+  - Publish additional platform gems, e.g. `java`, from the same reviewed release. Configure `platforms` in `config/release.yaml` and run `gem:github:setup:update`. Each platform is built in its own unprivileged job and checked against the ruby package; every package is verified and preserved before the first upload, and all are verified on RubyGems before tagging. Projects without `platforms` keep identical workflows and receipts.
+  - Verify platform packages in `pkg` with `gem:github:release:verify`.
+
 ### v0.7.1
 
   - `gem:github:setup:publisher` and `gem:github:setup:plan publisher=true` use your saved RubyGems key when no `GEM_HOST_API_KEY` or `key` is given, instead of always signing in for a temporary key. If the saved key lacks the `configure_trusted_publishers` scope, RubyGems offers to add it once. A temporary in-memory key is still used when no key is saved.
@@ -66,10 +71,6 @@ Please see the [project releases](https://socketry.github.io/bake-gem-github/rel
 
   - Include the version's release notes in GitHub releases using `bake-releases`.
   - Update generated release files in the working tree with `gem:github:setup:update`.
-
-### v0.0.5
-
-  - Preserve and recover release files even when GitHub's release list is stale.
 
 ## Contributing
 
