@@ -1,5 +1,9 @@
 # Releases
 
+## Unreleased
+
+  - Fix publishing additional platforms when the project's dependencies are incompatible with the signing tool, e.g. `json` 3.3. They are now installed in `vendor/bundle`, as they already were without additional platforms. Run `gem:github:setup:update` to update the workflow.
+
 ## v0.8.0
 
   - Publish additional platform gems, e.g. `java`, from the same reviewed release. Configure `platforms` in `config/release.yaml` and run `gem:github:setup:update`. Each platform is built in its own unprivileged job and checked against the ruby package; every package is verified and preserved before the first upload, and all are verified on RubyGems before tagging. Projects without `platforms` keep identical workflows and receipts.

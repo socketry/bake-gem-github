@@ -185,6 +185,17 @@ describe Bake::Gem::GitHub::Setup do
 			expect(attest.fetch("with")).to be == {"subject-path" => "${{ steps.build.outputs.packages }}\npkg/release.json\n"}
 		end
 		
+		it "installs dependencies separately from the signing tool" do
+			configure(platforms)
+			setup.update
+			jobs = workflow("publish").fetch("jobs")
+			
+			["inspect", "publish"].each do |name|
+				install = jobs.fetch(name).fetch("steps").find{|step| step["name"] == "Install dependencies"}
+				expect(install.fetch("run")).to be == "bundle config set --local path vendor/bundle\nbundle install\n"
+			end
+		end
+		
 		it "fails the required check if a platform build fails" do
 			configure(platforms)
 			setup.update
