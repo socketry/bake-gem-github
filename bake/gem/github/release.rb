@@ -34,6 +34,12 @@ def validate(base:, candidate: "HEAD")
 	Bake::Gem::GitHub::Project.new(context.root).validate(base: base, candidate: candidate)
 end
 
+# Verify the configured platform packages in `pkg` against the ruby package built by `gem:build`.
+# @returns [Array(String)] The verified platform package filenames.
+def verify
+	Bake::Gem::GitHub::Project.new(context.root).verify_platforms
+end
+
 # Resolve and validate a pushed commit, emitting its merged PR and commit for publishing.
 # @parameter number [String | Nil] A merged PR number for older workflows; defaults to `RELEASE_PR`.
 # @parameter commit [String | Nil] The pushed commit SHA; defaults to `RELEASE_COMMIT` and takes precedence over `number`.
