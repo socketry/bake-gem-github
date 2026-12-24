@@ -46,6 +46,37 @@ Setup discovers the canonical GitHub repository and default branch through `gh`.
 
 The rules require two approvals by default, allow explicit administrator bypass, dismiss stale reviews, require approval of the last push, and require up-to-date CI. They protect default-branch history and release tags against deletion or replacement. These branch rules apply to **all PRs** into the default branch. An ordinary administrator approval counts as one review; bypass is a separate action.
 
+## Publish additional platforms
+
+A release publishes one `ruby` platform gem by default. If your gem also needs a package built by another Ruby, such as a `java` gem containing a compiled `.jar`, add `platforms` to `config/release.yaml` and regenerate the workflows with `gem:github:setup:update`:
+
+``` yaml
+platforms:
+  java:
+    ruby: jruby-9.4
+    build: bundle exec rake compile
+    files:
+    - lib/example_ext.jar
+```
+
+  - `ruby` is the version installed by `ruby/setup-ruby`.
+  - `build` is the command which generates the additional files, after `bundle install`.
+  - `files` lists every file which the platform gem adds to the `ruby` gem.
+
+Your gemspec must select the platform and additional files when evaluated by that Ruby, because the job then runs `gem build *.gemspec`. Bundler resolves optional groups too, so exclude maintenance gems which that Ruby can't install.
+
+The platform job has read-only access to the repository, with no secrets or publishing identity. The platform gem must have the same metadata and files as the `ruby` gem, apart from its platform, the declared files, and any extensions it omits; it can't have different dependencies. Release validation performs the same build and check on every PR, and fails if a platform build fails. The contents of the declared files can't be checked against their source, so trust in them depends on the Ruby, build command, and dependencies used by that job. The package is available as a workflow artifact for inspection before a release manager approves the publishing job.
+
+Jobs which run on the default branch can write to the shared dependency cache. Publishing workflows with additional platforms install their dependencies without it, so that a platform build can't affect the publishing job.
+
+To check packages you have built in `pkg`, using each Ruby:
+
+``` bash
+bundle exec bake gem:github:release:verify
+```
+
+One RubyGems Trusted Publisher covers every platform of a gem.
+
 ## Configure publishing credentials
 
 Create a `rubygems` GitHub environment restricted to the default branch. For an existing gem on RubyGems.org, run this task from the repository root as a gem owner:
@@ -145,6 +176,6 @@ The release workflows follow `bake modernize` action versions and use moving maj
 
 The process has published `bake-gem-github` through GitHub Actions. Each adopting repository still needs its own reviewed setup and successful release. Public single-gem repositories, ordinary stable versions, single-commit release PRs using squash/rebase/merge, GitHub-hosted Linux runners, and RubyGems.org are the supported starting point.
 
-Native build matrices, reusable publisher workflows, merge queues, automated RubyGems ownership/MFA setup, cross-run artifact recovery, and organization-wide migration are outside the current setup tasks.
+Platform gems which need several builds or different dependencies, reusable publisher workflows, merge queues, automated RubyGems ownership/MFA setup, cross-run artifact recovery, and organization-wide migration are outside the current setup tasks.
 
 Edit source guides under `guides/` and regenerate the distributed guidance with `bundle exec bake utopia:project:agent:context:update`. Consumers install it through `agent-context`.

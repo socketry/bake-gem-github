@@ -15,6 +15,8 @@ The workflow retains the gem, receipt and attestations before obtaining RubyGems
 
 The draft release description includes the exact version's notes from `releases.md` in the merged release checkout, followed by the PR URL, source commit, and gem digest. Notes are extracted using `bake-releases`; a missing or empty section leaves the metadata as the description. Retries preserve the existing release description.
 
+Each package of a release with several platforms has its own Sigstore bundle. The provenance and receipt cover them all. Before signing, the publishing job builds the `ruby` gem itself and requires each platform gem to match it, except for the platform, declared files, and omitted extensions.
+
 ## Verify downloaded artifacts
 
 Download the gem, its `.sigstore.json` bundle, `release.json`, and `provenance.sigstore.json` from the GitHub release. Replace the example package, owner/repository, and `MERGED_SHA` below with the release being checked. Run from the directory containing those files:
@@ -36,6 +38,14 @@ gem exec sigstore-cli:0.2.3 verify example-1.2.3.gem \
   --bundle example-1.2.3.gem.sigstore.json \
   --certificate-identity https://github.com/OWNER/REPOSITORY/.github/workflows/release-publish.yaml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+A release with several platforms lists its packages in the receipt instead of a single digest. Verify each gem as above, then compare its digest:
+
+``` bash
+jq -e --arg commit MERGED_SHA --arg file example-1.2.3-java.gem \
+  --arg digest "$(shasum -a 256 example-1.2.3-java.gem | cut -d ' ' -f1)" \
+  '.commit == $commit and any(.packages[]; .file == $file and .sha256 == $digest)' release.json
 ```
 
 Download `release.json` and `provenance.sigstore.json` alongside the gem. Verify both subjects before reading the receipt's source commit and digest. GitHub CLI's `--source-digest` checks the workflow revision, which may differ from the release commit recorded in the signed receipt. Replace `main` with the configured default branch in these commands.
