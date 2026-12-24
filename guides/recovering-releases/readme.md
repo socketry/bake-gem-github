@@ -16,7 +16,13 @@ Rerunning keeps the original event identity. GitHub may request publishing envir
 
 ## Restore retained artifacts
 
-Before uploading to RubyGems, the publisher stores the verified gem, receipt and both attestation bundles together in `release.tar`, uploaded as one draft-release asset before their individual assets. The draft targets the merged commit. It publishes the draft after registry verification and tag creation. Actions artifacts are also retained for 90 days, but can disappear on rerun. Recovery falls back to `release.tar` in the draft or published release, checking its digest and requiring exactly the four expected regular files before restoring them. It verifies the original bytes and attestations, then resumes any missing individual asset uploads. Older releases without an archive can still restore their four individual assets. Existing assets and backups are compared with the original files and never replaced with conflicting content.
+Before uploading to RubyGems, the publisher stores the verified gems, receipt and attestation bundles together in `release.tar`, uploaded as one draft-release asset before their individual assets. The draft targets the merged commit. It publishes the draft after registry verification and tag creation. Actions artifacts are also retained for 90 days, but can disappear on rerun. Recovery falls back to `release.tar` in the draft or published release, checking its digest and requiring exactly the expected regular files before restoring them. It verifies the original bytes and attestations, then resumes any missing individual asset uploads. Older releases without an archive can still restore their individual assets. Existing assets and backups are compared with the original files and never replaced with conflicting content.
+
+## Finish publishing several platforms
+
+When a release has [additional platforms](../getting-started/index), every package is verified, checked against RubyGems, and preserved before the first upload. The `ruby` gem is uploaded last, because RubyGems installs it on platforms which have no gem of their own. If an upload fails, rerun the workflow: it restores the original bytes of every package, uploads only those which RubyGems doesn't have, and creates the tag and GitHub release once RubyGems serves them all.
+
+Rerunning all jobs also repeats the platform builds. Their output is ignored if the original packages were retained, and recovery continues even if they fail. If nothing was retained and any platform is already published, the workflow stops rather than rebuilding.
 
 ## Handle incomplete preservation
 

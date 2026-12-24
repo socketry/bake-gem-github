@@ -8,6 +8,7 @@ require "yaml"
 require "tempfile"
 require "uri"
 require_relative "setup"
+require_relative "platform"
 
 module Bake
 	module Gem
@@ -19,11 +20,13 @@ module Bake
 				# Load the reviewed repository release policy.
 				# @parameter root [String] The repository root containing `config/release.yaml`.
 				# @raises [RuntimeError] If the configuration schema is unsupported.
+				# @raises [ArgumentError] If an additional platform is invalid.
 				def initialize(root)
 					@root = File.expand_path(root)
 					@config = YAML.safe_load_file(File.join(@root, "config/release.yaml"))
 					raise "Unsupported release configuration." unless @config.fetch("schema") == 1
 					@repository = @config.fetch("repository")
+					@platforms = Platform.load(@config)
 					@release = Release.new(@root)
 				end
 				
@@ -105,6 +108,24 @@ module Bake
 					end
 					
 					return metadata
+				end
+				
+				# Verify platform packages in `pkg` against the ruby package built from the same source.
+				#
+				# The process must already be in the repository root because {Bake::Gem::Helper} evaluates its gemspec.
+				#
+				# @returns [Array(String)] The verified platform package filenames.
+				# @raises [RuntimeError] If a package is missing or has unexpected metadata or contents.
+				def verify_platforms
+					gemspec = Helper.new(@root).gemspec
+					path = File.join(@root, "pkg")
+					
+					return @platforms.map do |platform|
+						filename = platform.file_name(gemspec.name, gemspec.version)
+						platform.verify(File.join(path, filename), File.join(path, gemspec.file_name))
+						
+						filename
+					end
 				end
 				
 				# Resolve a merged PR through GitHub, and require its actual merge commit in default-branch history.

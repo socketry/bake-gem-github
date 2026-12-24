@@ -26,21 +26,22 @@ module Bake
 				# Compute a published package's digest, distinguishing absence from propagation delays.
 				# @parameter name [String] The gem name.
 				# @parameter version [String] The stable gem version.
-				# @returns [String | Nil] The SHA256 digest, or nil if the version is not registered.
+				# @parameter platform [String] The package platform; each platform is registered separately.
+				# @returns [String | Nil] The SHA256 digest, or nil if the version is not registered for the platform.
 				# @raises [Pending] If the version is registered but its download is absent.
 				# @raises [RuntimeError] If a request fails or a redirect violates the HTTPS policy.
-				def digest(name, version)
-					# Missing downloads can return 403; use the version API to establish absence:
-					return nil unless get("https://rubygems.org/api/v2/rubygems/#{name}/versions/#{version}.json?platform=ruby")
+				def digest(name, version, platform = "ruby")
+					# Missing downloads can return 403; use the version API to establish absence. Without a platform, it returns any platform:
+					return nil unless get("https://rubygems.org/api/v2/rubygems/#{name}/versions/#{version}.json?platform=#{platform}")
 					
-					body = get("https://rubygems.org/downloads/#{name}-#{version}.gem")
+					body = get("https://rubygems.org/downloads/#{full_name(name, version, platform)}.gem")
 					raise Pending, "Published gem download is missing; retry after registry propagation." unless body
 					
 					return Digest::SHA256.hexdigest(body)
 				end
 				
 				# Wait for the published bytes and attestation to match the retained release.
-				# @parameter receipt [Hash] Symbol-keyed release evidence containing `name`, `version`, and `sha256`.
+				# @parameter receipt [Hash] Symbol-keyed release evidence containing `name`, `version`, `sha256`, and optionally `platform`.
 				# @parameter bundle [String] The local Sigstore bundle path.
 				# @parameter attempts [Integer] The maximum number of verification attempts.
 				# @parameter delay [Numeric] Seconds to wait between attempts.
@@ -48,11 +49,14 @@ module Bake
 				# @raises [RuntimeError] If verification fails or registry propagation times out.
 				def verify(receipt, bundle, attempts: 7, delay: 10)
 					local_bundle = JSON.parse(File.read(bundle))
+					name, version = receipt.fetch_values(:name, :version)
+					platform = receipt.fetch(:platform, "ruby")
+					
 					attempts.times do |attempt|
 						begin
-							if remote_digest = digest(receipt.fetch(:name), receipt.fetch(:version))
+							if remote_digest = digest(name, version, platform)
 								raise "Published version has different bytes." unless remote_digest == receipt.fetch(:sha256)
-								if attestations = get("https://rubygems.org/api/v1/attestations/#{receipt.fetch(:name)}-#{receipt.fetch(:version)}.json")
+								if attestations = get("https://rubygems.org/api/v1/attestations/#{full_name(name, version, platform)}.json")
 									raise "Registry does not contain this artifact's Sigstore bundle." unless contains_bundle?(JSON.parse(attestations), local_bundle)
 									return
 								end
@@ -70,6 +74,10 @@ module Bake
 				end
 				
 				private
+				
+				def full_name(name, version, platform)
+					platform == "ruby" ? "#{name}-#{version}" : "#{name}-#{version}-#{platform}"
+				end
 				
 				def get(url, redirects: 5)
 					uri = URI(url)

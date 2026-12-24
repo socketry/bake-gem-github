@@ -14,13 +14,15 @@ module Bake
 					@publisher = publisher
 				end
 				
-				def digest(name, version)
-					@publisher.remote_digest
+				def digest(name, version, platform = "ruby")
+					@publisher.remote_digests[platform]
 				end
 				
 				private
 				
 				def get(url)
+					raise "Registry verification failed" if @publisher.fail_registry
+					
 					JSON.generate([{bundle: {mediaType: "test"}}])
 				end
 			end

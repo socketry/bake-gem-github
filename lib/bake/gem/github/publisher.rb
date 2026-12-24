@@ -12,7 +12,7 @@ require "digest"
 module Bake
 	module Gem
 		module GitHub
-			# Builds one artifact, preserves it before upload, and resumes without moving existing tags.
+			# Builds one release, preserves it before upload, and resumes without moving existing tags.
 			class Publisher < Project
 				# Compatibility name for a registered package whose download is pending.
 				RegistryPending = Registry::Pending
@@ -27,7 +27,7 @@ module Bake
 				
 				# Build or restore this workflow run's artifact, after validating the actual merged commit.
 				# @parameter number [String | Integer] The merged release PR number.
-				# @returns [Hash] The release receipt. Extends {Project#inspect_release} metadata with `file`, `sha256`, and `run_id`; writes the receipt to `pkg/release.json` and Actions outputs when configured.
+				# @returns [Hash] The release receipt. Extends {Project#inspect_release} metadata with `run_id`, and `file` and `sha256`, or `packages` when additional platforms are configured; writes the receipt to `pkg/release.json` and Actions outputs when configured.
 				# @raises [RuntimeError] If the workflow identity, source, or retained artifact is invalid, or published bytes cannot be recovered.
 				def build(number)
 					guard_environment
@@ -49,7 +49,7 @@ module Bake
 					elsif retained
 						raise "Retained artifact expired and no GitHub release is available. Restore the original files before retrying."
 					else
-						receipt = build_receipt(evidence, path, run)
+						receipt = build_receipt(evidence, path, run, artifacts)
 						return output(receipt, restored: false)
 					end
 					
@@ -58,7 +58,8 @@ module Bake
 					return output(receipt, restored: true)
 				end
 				
-				# Verify both attestations, upload exactly those bytes, then create only the intended tag and release.
+				# Verify both attestations of every package, upload exactly those bytes, then create only the intended tag and release.
+				# Nothing is uploaded until every package is verified and preserved, and nothing is tagged until RubyGems serves them all.
 				# @parameter number [String | Integer] The merged release PR number.
 				# @returns [Hash] The verified receipt after registry verification and GitHub finalization.
 				# @raises [RuntimeError] If source, signatures, registry content, tags, or release assets conflict, or propagation times out.
@@ -68,37 +69,43 @@ module Bake
 					receipt = load_receipt
 					verify_source(receipt, number)
 					
-					package = File.join(@root, "pkg", receipt.fetch(:file))
-					bundle = "#{package}.sigstore.json"
-					verify_artifact(package, bundle)
+					packages = receipt_packages(receipt)
+					verify_artifacts(packages)
 					
 					tag = "v#{receipt.fetch(:version)}"
 					guard_tag(tag, receipt.fetch(:commit))
-					remote_digest = @registry.digest(receipt.fetch(:name), receipt.fetch(:version))
-					if remote_digest
-						raise "Published version has different bytes." unless remote_digest == receipt.fetch(:sha256)
+					unpublished = packages.reject do |package|
+						if remote_digest = @registry.digest(receipt.fetch(:name), receipt.fetch(:version), package.fetch(:platform))
+							raise "Published version has different bytes." unless remote_digest == package.fetch(:sha256)
+							true
+						end
 					end
 					
 					# Preserve verified bytes independently of workflow attempts before uploading:
 					release = preserve_release(receipt)
-					unless remote_digest
-						gem_command("push", package, "--host", "https://rubygems.org", "--attestation", bundle)
+					unpublished.each do |package|
+						path = package_path(package)
+						gem_command("push", path, "--host", "https://rubygems.org", "--attestation", bundle_path(path))
 					end
 					
-					@registry.verify(receipt, bundle)
+					packages.each do |package|
+						@registry.verify(receipt.slice(:name, :version).merge(package), bundle_path(package_path(package)))
+					end
 					finalize_release(release, tag, receipt.fetch(:commit))
 					
 					return receipt
 				end
 				
-				# Load artifact evidence and verify the stored digest and filename.
-				# @returns [Hash] The receipt with symbol keys, including the verified `file` and `sha256`.
-				# @raises [RuntimeError] If the package filename is invalid or its bytes do not match the receipt.
+				# Load artifact evidence and verify the stored digest and filename of every package.
+				# @returns [Hash] The receipt with symbol keys, including the verified `file` and `sha256`, or `packages`.
+				# @raises [RuntimeError] If a package filename is invalid or its bytes do not match the receipt.
 				def load_receipt
 					receipt = JSON.parse(File.read(File.join(@root, "pkg", "release.json")), symbolize_names: true)
-					filename = receipt.fetch(:file)
-					raise "Invalid artifact filename." unless filename == File.basename(filename) && filename.end_with?(".gem")
-					raise "Artifact digest mismatch." unless Digest::SHA256.file(File.join(@root, "pkg", filename)).hexdigest == receipt.fetch(:sha256)
+					receipt_packages(receipt).each do |package|
+						filename = package.fetch(:file)
+						raise "Invalid artifact filename." unless filename == File.basename(filename) && filename.end_with?(".gem")
+						raise "Artifact digest mismatch." unless Digest::SHA256.file(package_path(package)).hexdigest == package.fetch(:sha256)
+					end
 					
 					return receipt
 				end
@@ -119,11 +126,38 @@ module Bake
 				
 				private
 				
+				# The configured packages of a release. The ruby package is last, because RubyGems installs it on platforms which have no package of their own.
+				def expected_packages(name:, version:, **)
+					packages = @platforms.map{|platform| {platform: platform.name, file: platform.file_name(name, version)}}
+					
+					return packages << {platform: "ruby", file: "#{name}-#{version}.gem"}
+				end
+				
+				# The packages recorded by a receipt. Without additional platforms, the receipt itself describes the only package.
+				def receipt_packages(receipt)
+					receipt.fetch(:packages) do
+						[{platform: "ruby", **receipt.slice(:file, :sha256)}]
+					end
+				end
+				
+				def package_path(package)
+					File.join(@root, "pkg", package.fetch(:file))
+				end
+				
+				def bundle_path(path)
+					"#{path}.sigstore.json"
+				end
+				
+				# Refuse a receipt which omits a configured package or includes any other.
+				def guard_packages(receipt)
+					packages = receipt_packages(receipt).map{|package| package.slice(:platform, :file)}
+					raise "Retained artifact has different packages." unless packages == expected_packages(**receipt)
+				end
+				
 				# Restore original files from a complete archive or a legacy set of assets.
 				def restore_release(release, evidence, path)
 					guard_release(release, evidence.fetch(:commit))
-					filename = "#{evidence.fetch(:name)}-#{evidence.fetch(:version)}.gem"
-					files = release_files(file: filename)
+					files = release_files(expected_packages(**evidence))
 					
 					if backup = release.fetch("assets").find{|asset| asset.fetch("name") == "release.tar"}
 						contents = read_backup(release, backup, files)
@@ -150,24 +184,46 @@ module Bake
 					end
 				end
 				
-				# Build only an unpublished version and retain the source identity and package digest.
-				def build_receipt(evidence, path, run)
-					filename = "#{evidence.fetch(:name)}-#{evidence.fetch(:version)}.gem"
-					if @registry.digest(evidence.fetch(:name), evidence.fetch(:version))
+				# Build only an unpublished version and retain the source identity and package digests.
+				def build_receipt(evidence, path, run, artifacts)
+					packages = expected_packages(**evidence)
+					if packages.any?{|package| @registry.digest(evidence.fetch(:name), evidence.fetch(:version), package.fetch(:platform))}
 						raise "Version is already published but this run has no retained artifact. Restore the original artifact; do not rebuild."
 					end
 					
-					package = build_package(path)
-					raise "Unexpected package filename." unless File.basename(package) == filename
+					reference = build_package(path)
+					raise "Unexpected package filename." unless File.basename(reference) == packages.last.fetch(:file)
 					
-					receipt = evidence.merge(
-						file: filename,
-						sha256: Digest::SHA256.file(package).hexdigest,
-						run_id: run,
-					)
+					@platforms.zip(packages) do |platform, package|
+						import_package(platform, package_path(package), reference, run, artifacts)
+					end
+					
+					packages = packages.map{|package| package.merge(sha256: Digest::SHA256.file(package_path(package)).hexdigest)}
+					details = @platforms.empty? ? packages.first.slice(:file, :sha256) : {packages: packages}
+					
+					receipt = evidence.merge(details, run_id: run)
 					File.write(File.join(path, "release.json"), JSON.pretty_generate(receipt) + "\n")
 					
 					return receipt
+				end
+				
+				# Import a package built by another job of this run, which is not trusted until it matches the ruby package.
+				def import_package(platform, path, reference, run, artifacts)
+					unless artifacts.any?{|artifact| artifact.fetch("name") == platform.job && !artifact.fetch("expired")}
+						raise "This run has no #{platform.name} package. Rerun all jobs to build it."
+					end
+					
+					Dir.mktmpdir("release-package-") do |directory|
+						system("gh", "run", "download", run, "--repo", @repository, "--name", platform.job, "--dir", directory, chdir: @root)
+						
+						source = File.join(directory, File.basename(path))
+						unless Dir.children(directory) == [File.basename(path)] && File.lstat(source).file?
+							raise "The #{platform.name} build must provide only #{File.basename(path)}."
+						end
+						FileUtils.cp(source, path)
+					end
+					
+					return platform.verify(path, reference)
 				end
 				
 				# Compare recovered evidence with the independently validated release source.
@@ -176,6 +232,7 @@ module Bake
 					[:name, :version, :commit, :repository, :pull_request].each do |key|
 						raise "Retained artifact has different #{key}." unless receipt[key] == evidence[key]
 					end
+					guard_packages(receipt)
 					
 					return receipt
 				end
@@ -191,21 +248,26 @@ module Bake
 					raise "Checkout must match the artifact source." unless @release.resolve("HEAD") == receipt[:commit]
 					
 					metadata = @release.validate(base: "#{receipt[:commit]}^1", candidate: receipt[:commit])
-					return [:name, :version, :commit].each do |key|
+					[:name, :version, :commit].each do |key|
 						raise "Artifact #{key} differs from the merged source." unless receipt[key] == metadata[key]
 					end
+					
+					return guard_packages(receipt)
 				end
 				
-				# Verify both attestation formats.
-				def verify_artifact(package, bundle)
+				# Verify both attestation formats for every package.
+				def verify_artifacts(packages)
 					identity = "https://github.com/#{@repository}/.github/workflows/release-publish.yaml@refs/heads/#{@config.fetch('branch')}"
-					gem_command(
-						"exec", "sigstore-cli:0.2.3", "verify", package, "--bundle", bundle,
-						"--certificate-identity", identity,
-						"--certificate-oidc-issuer", "https://token.actions.githubusercontent.com",
-					)
+					paths = packages.map{|package| package_path(package)}
+					paths.each do |path|
+						gem_command(
+							"exec", "sigstore-cli:0.2.3", "verify", path, "--bundle", bundle_path(path),
+							"--certificate-identity", identity,
+							"--certificate-oidc-issuer", "https://token.actions.githubusercontent.com",
+						)
+					end
 					
-					return verify_provenance(package)
+					return verify_provenance(paths)
 				end
 				
 				# Publish the version tag and draft only after registry verification completes.
@@ -223,7 +285,12 @@ module Bake
 				# Create a draft using notes from the exact release checkout.
 				def create_draft(receipt, tag)
 					notes = Bake::Releases.notes(tag, path: File.join(@root, "releases.md"))
-					metadata = "#{receipt.fetch(:pull_request_url)}\n\nSource: #{receipt.fetch(:commit)}\nSHA256: #{receipt.fetch(:sha256)}\n"
+					digests = if packages = receipt[:packages]
+						packages.map{|package| "SHA256 (#{package.fetch(:file)}): #{package.fetch(:sha256)}\n"}.join
+					else
+						"SHA256: #{receipt.fetch(:sha256)}\n"
+					end
+					metadata = "#{receipt.fetch(:pull_request_url)}\n\nSource: #{receipt.fetch(:commit)}\n#{digests}"
 					
 					return Tempfile.create("release") do |file|
 						file.write(JSON.generate(
@@ -296,8 +363,10 @@ module Bake
 					end
 				end
 				
-				def release_files(receipt)
-					[receipt.fetch(:file), "#{receipt.fetch(:file)}.sigstore.json", "release.json", "provenance.sigstore.json"].map{|name| File.join(@root, "pkg", name)}
+				def release_files(packages)
+					paths = packages.map{|package| package_path(package)}
+					
+					return paths.flat_map{|path| [path, bundle_path(path)]} + ["release.json", "provenance.sigstore.json"].map{|name| File.join(@root, "pkg", name)}
 				end
 				
 				def preserve_release(receipt)
@@ -306,7 +375,7 @@ module Bake
 					guard_release(release, receipt.fetch(:commit))
 					
 					assets = release.fetch("assets")
-					files = release_files(receipt)
+					files = release_files(receipt_packages(receipt))
 					verify_assets(assets, files)
 					preserve_backup(release, files)
 					
@@ -350,7 +419,11 @@ module Bake
 				def output(receipt, restored:)
 					if path = ENV["GITHUB_OUTPUT"]
 						File.open(path, "a") do |file|
-							file.puts "package=pkg/#{receipt.fetch(:file)}"
+							if packages = receipt[:packages]
+								file.puts "packages<<PACKAGES", packages.map{|package| "pkg/#{package.fetch(:file)}"}, "PACKAGES"
+							else
+								file.puts "package=pkg/#{receipt.fetch(:file)}"
+							end
 							file.puts "artifact=release-#{receipt.fetch(:commit)}"
 							file.puts "restored=#{restored}"
 						end
@@ -359,12 +432,12 @@ module Bake
 					return receipt
 				end
 				
-				def verify_provenance(package)
+				def verify_provenance(paths)
 					ref = "refs/heads/#{@config.fetch('branch')}"
 					identity = "https://github.com/#{@repository}/.github/workflows/release-publish.yaml@#{ref}"
 					
-					# The signed receipt binds the package digest to the release commit, independently of the workflow revision:
-					return [package, File.join(@root, "pkg", "release.json")].each do |file|
+					# The signed receipt binds the package digests to the release commit, independently of the workflow revision:
+					return [*paths, File.join(@root, "pkg", "release.json")].each do |file|
 						system(
 							"gh", "attestation", "verify", file, "--repo", @repository, "--bundle",
 							File.join(@root, "pkg", "provenance.sigstore.json"), "--cert-identity", identity,

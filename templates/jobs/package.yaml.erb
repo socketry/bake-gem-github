@@ -1,0 +1,31 @@
+  # Runs project code and its dependencies, so has no credentials. Its package is verified before use.
+  <%= platform.job %>:
+<% if condition -%>
+    needs: inspect
+    if: <%= condition %>
+<% end -%>
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      BUNDLE_WITH: ""
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: <%= ref %>
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: <%= platform.ruby.to_json %>
+      - name: Install dependencies
+        run: bundle install
+      - name: Generate platform files
+        run: <%= platform.build.to_json %>
+      - name: Build unsigned package
+        run: gem build *.gemspec
+      - uses: actions/upload-artifact@v7
+        with:
+          name: <%= platform.job %>
+          path: "*.gem"
+          if-no-files-found: error
+          overwrite: true

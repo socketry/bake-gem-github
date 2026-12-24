@@ -66,6 +66,15 @@ describe Bake::Gem::GitHub::Registry do
 			registry.verify(receipt, bundle, attempts: 3, delay: 10)
 		end
 		
+		it "verifies the attestation of a platform package" do
+			responses["/api/v2/rubygems/example/versions/1.0.1.json?platform=java"] = [response("200", "{}")]
+			responses["/downloads/example-1.0.1-java.gem"] = [response("200", bytes)]
+			responses["/api/v1/attestations/example-1.0.1-java.json"] = responses.delete(attestation_path)
+			
+			expect(registry.verify(receipt.merge(platform: "java"), bundle)).to be_nil
+			expect(requests).to be == ["/api/v2/rubygems/example/versions/1.0.1.json?platform=java", "/downloads/example-1.0.1-java.gem", "/api/v1/attestations/example-1.0.1-java.json"]
+		end
+		
 		it "waits for an absent version and a pending download" do
 			responses[version_path].unshift(response("404"), response("200", "{}"))
 			responses[download_path].unshift(response("404"))

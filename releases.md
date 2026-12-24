@@ -1,5 +1,10 @@
 # Releases
 
+## Unreleased
+
+  - Publish additional platform gems, e.g. `java`, from the same reviewed release. Configure `platforms` in `config/release.yaml` and run `gem:github:setup:update`. Each platform is built in its own unprivileged job and checked against the ruby package; every package is verified and preserved before the first upload, and all are verified on RubyGems before tagging. Projects without `platforms` keep identical workflows and receipts.
+  - Verify platform packages in `pkg` with `gem:github:release:verify`.
+
 ## v0.7.1
 
   - `gem:github:setup:publisher` and `gem:github:setup:plan publisher=true` use your saved RubyGems key when no `GEM_HOST_API_KEY` or `key` is given, instead of always signing in for a temporary key. If the saved key lacks the `configure_trusted_publishers` scope, RubyGems offers to add it once. A temporary in-memory key is still used when no key is saved.
