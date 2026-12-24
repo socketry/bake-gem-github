@@ -11,8 +11,16 @@ env:
   BUNDLE_WITH: maintenance
 
 jobs:
+<% platforms.each do |platform| -%>
+<%= package_job(platform, ref: "${{ github.event.pull_request.head.sha }}") %>
+<% end -%>
   validate:
     name: Release validation
+<% if platforms.any? -%>
+    needs: [<%= platforms.map(&:job).join(", ") %>]
+    # GitHub accepts a skipped required check, so run even if a platform build fails:
+    if: always()
+<% end -%>
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -30,3 +38,12 @@ jobs:
         run: bundle exec bake gem:github:release:validate "base=$RELEASE_BASE"
       - name: Build unsigned package
         run: bundle exec bake gem:build signing_key=false
+<% if platforms.any? -%>
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          path: pkg
+          merge-multiple: true
+      - name: Verify platform packages
+        run: bundle exec bake gem:github:release:verify
+<% end -%>

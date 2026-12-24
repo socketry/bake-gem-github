@@ -28,16 +28,33 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: <%= ruby.to_json %>
+<% if platforms.empty? -%>
           bundler-cache: true
+<% else -%>
+      # Other jobs can write to the shared cache. This job selects the published commit, so does not use it:
+      - name: Install dependencies
+        run: bundle install
+<% end -%>
       - id: inspect
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ github.sha }}
         run: bundle exec bake gem:github:release:resolve
 
+<% platforms.each do |platform| -%>
+<%= package_job(platform, ref: "${{ needs.inspect.outputs.commit }}", condition: "needs.inspect.outputs.release == 'true'") %>
+<% end -%>
   publish:
+<% if platforms.empty? -%>
     needs: inspect
     if: needs.inspect.outputs.release == 'true'
+<% else -%>
+    needs: [inspect, <%= platforms.map(&:job).join(", ") %>]
+    # Reruns can restore the original packages, so do not require another successful build:
+    if: >-
+      !cancelled() && needs.inspect.outputs.release == 'true' &&
+      (github.run_attempt > 1 || (<%= platforms.map{|platform| "needs.#{platform.job}.result == 'success'"}.join(" && ") %>))
+<% end -%>
     runs-on: ubuntu-latest
     environment: rubygems
     concurrency:
@@ -63,24 +80,41 @@ jobs:
         with:
           ruby-version: <%= ruby.to_json %>
           rubygems: '4.0.21'
+<% if platforms.empty? -%>
           bundler-cache: true
+<% else -%>
+      # Other jobs can write to the shared cache, so do not use it with publishing credentials:
+      - name: Install dependencies
+        run: bundle install
+<% end -%>
       - name: Build or restore artifact
         id: build
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: bundle exec bake gem:github:release:build
+<% if platforms.empty? -%>
       - name: Sign RubyGems attestation
         if: steps.build.outputs.restored != 'true'
         env:
           PACKAGE: ${{ steps.build.outputs.package }}
         run: gem exec sigstore-cli:0.2.3 sign "$PACKAGE" --bundle "$PACKAGE.sigstore.json"
+<% else -%>
+      - name: Sign RubyGems attestations
+        if: steps.build.outputs.restored != 'true'
+        env:
+          PACKAGES: ${{ steps.build.outputs.packages }}
+        run: |
+          for package in $PACKAGES; do
+            gem exec sigstore-cli:0.2.3 sign "$package" --bundle "$package.sigstore.json"
+          done
+<% end -%>
       - name: Attest gem and release receipt
         if: steps.build.outputs.restored != 'true'
         id: attest
         uses: actions/attest@v4
         with:
           subject-path: |
-            ${{ steps.build.outputs.package }}
+            ${{ steps.build.outputs.<%= platforms.empty? ? "package" : "packages" %> }}
             pkg/release.json
       - name: Retain provenance bundle
         if: steps.build.outputs.restored != 'true'

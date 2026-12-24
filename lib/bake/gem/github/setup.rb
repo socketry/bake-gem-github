@@ -7,12 +7,16 @@ require "erb"
 require "yaml"
 require "json"
 require "fileutils"
+require_relative "platform"
 
 module Bake
 	module Gem
 		module GitHub
 			# Generates reviewable repository files without changing remote settings.
 			class Setup
+				# The directory containing the workflow templates.
+				TEMPLATES = File.expand_path("../../../../templates", __dir__)
+				
 				# @parameter root [String] Destination repository.
 				def initialize(root)
 					@root = File.expand_path(root)
@@ -60,6 +64,7 @@ module Bake
 				# Update generated files in the working tree using the existing configuration; return changed paths.
 				# @returns [Array(String)] Changed paths relative to the repository root.
 				# @raises [RuntimeError] If the configuration schema is unsupported.
+				# @raises [ArgumentError] If the reviewers or an additional platform are invalid.
 				def update
 					config = YAML.safe_load_file(File.join(@root, "config/release.yaml"))
 					raise "Unsupported release configuration." unless config.fetch("schema") == 1
@@ -147,11 +152,12 @@ module Bake
 					self.class.validate_reviewers(config["reviewers"]) if config.key?("reviewers")
 					branch = config.fetch("branch")
 					ruby = config.fetch("ruby")
+					platforms = Platform.load(config)
 					
-					templates = File.expand_path("../../../../templates", __dir__)
 					files = {"config/release.yaml" => YAML.dump(config)}
-					Dir.glob("*.erb", base: templates).each do |name|
-						files[".github/workflows/#{name.delete_suffix('.erb')}"] = ERB.new(File.read(File.join(templates, name)), trim_mode: "-").result(binding)
+					# Only the top level templates are workflows:
+					Dir.glob("*.erb", base: TEMPLATES).each do |name|
+						files[".github/workflows/#{name.delete_suffix('.erb')}"] = render_template(name, binding)
 					end
 					
 					self.class.rules(config).each do |name, rule|
@@ -159,6 +165,15 @@ module Bake
 					end
 					
 					return files
+				end
+				
+				def render_template(name, context)
+					ERB.new(File.read(File.join(TEMPLATES, name)), trim_mode: "-").result(context)
+				end
+				
+				# Render the job which builds a platform package.
+				def package_job(platform, ref:, condition: nil)
+					render_template("jobs/package.yaml.erb", binding)
 				end
 			end
 		end
