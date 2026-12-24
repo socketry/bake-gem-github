@@ -14,7 +14,7 @@ module Bake
 					@publisher = publisher
 				end
 				
-				def digest(name, version)
+				def digest(name, version, platform = "ruby")
 					@publisher.remote_digest
 				end
 				
