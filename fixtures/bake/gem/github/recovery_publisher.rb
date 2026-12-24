@@ -12,9 +12,10 @@ module Bake
 			# A simulated registry and GitHub finalizer. Core content validation has its own
 			# real-repository integration tests; this fixture exercises interruption/retry.
 			class RecoveryPublisher < Publisher
-				attr_accessor :remote_digest, :fail_release, :fail_attestation, :fail_receipt_verification
+				attr_accessor :fail_release, :fail_attestation, :fail_receipt_verification
 				attr_accessor :releases, :artifacts, :fail_preservation, :stale_release_list, :fail_preservation_after
-				attr_reader :commands, :stored_files
+				attr_accessor :fail_push, :fail_registry
+				attr_reader :commands, :stored_files, :remote_digests, :platform_artifacts
 				
 				def initialize(root)
 					super(root, registry: RecoveryRegistry.new(self))
@@ -22,6 +23,8 @@ module Bake
 					@releases = []
 					@artifacts = []
 					@stored_files = {}
+					@remote_digests = {}
+					@platform_artifacts = {}
 					@release = Object.new
 					def @release.resolve(reference)
 						"a" * 40
@@ -29,6 +32,19 @@ module Bake
 					def @release.validate(**options)
 						{name: "example", version: "1.0.1", commit: "a" * 40}
 					end
+				end
+				
+				# The published digest of the ruby package.
+				def remote_digest
+					@remote_digests["ruby"]
+				end
+				
+				def remote_digest=(digest)
+					@remote_digests["ruby"] = digest
+				end
+				
+				def uploads
+					@commands.select{|arguments| arguments[0, 2] == ["gem", "push"]}.map{|arguments| File.basename(arguments[2])}
 				end
 				
 				def merged(number)
@@ -43,7 +59,11 @@ module Bake
 						raise "Receipt attestation verification failed"
 					end
 					if arguments[0, 2] == ["gem", "push"]
-						@remote_digest = load_receipt.fetch(:sha256)
+						file = File.basename(arguments[2])
+						raise "Upload failed: #{file}" if file == @fail_push
+						
+						package = receipt_packages(load_receipt).find{|package| package.fetch(:file) == file}
+						@remote_digests[package.fetch(:platform)] = package.fetch(:sha256)
 					end
 					case arguments[0, 3]
 					when ["gh", "release", "upload"]
@@ -54,6 +74,9 @@ module Bake
 					when ["gh", "release", "download"], ["gh", "run", "download"]
 						if index = arguments.index("--output")
 							File.binwrite(arguments[index + 1], @stored_files.fetch("release.tar"))
+						elsif files = @platform_artifacts[arguments[arguments.index("--name").to_i + 1]]
+							path = arguments[arguments.index("--dir") + 1]
+							files.each{|name, content| File.binwrite(File.join(path, name), content)}
 						else
 							path = arguments[arguments.index("--dir") + 1]
 							@stored_files.each{|name, content| File.binwrite(File.join(path, name), content)}

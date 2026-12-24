@@ -133,4 +133,71 @@ describe Bake::Gem::GitHub::Setup do
 		
 		expect(attest.fetch("with")).to be == {"subject-path" => "${{ steps.build.outputs.package }}\npkg/release.json\n"}
 	end
+	
+	with "additional platforms" do
+		let(:config_path) {File.join(root, "config/release.yaml")}
+		let(:platforms) {{"java" => {"ruby" => "jruby-9.4", "build" => "bundle exec rake compile", "files" => ["lib/example.jar"]}}}
+		
+		def configure(platforms)
+			generate
+			File.write(config_path, YAML.dump(YAML.safe_load_file(config_path).merge("platforms" => platforms)))
+		end
+		
+		def workflow(name)
+			YAML.safe_load_file(File.join(root, ".github/workflows/release-#{name}.yaml"))
+		end
+		
+		it "changes only the validation and publishing workflows" do
+			configure(platforms)
+			
+			expect(setup.update.sort).to be == [".github/workflows/release-publish.yaml", ".github/workflows/release-validate.yaml"]
+			expect(setup.update).to be == []
+			expect(YAML.safe_load_file(config_path).fetch("platforms")).to be == platforms
+		end
+		
+		it "builds each package from the validated commit without credentials" do
+			configure(platforms)
+			setup.update
+			
+			{"publish" => "${{ needs.inspect.outputs.commit }}", "validate" => "${{ github.event.pull_request.head.sha }}"}.each do |name, reference|
+				job = workflow(name).fetch("jobs").fetch("package-java")
+				checkout, ruby = job.fetch("steps")
+				
+				expect(job.fetch("permissions")).to be == {"contents" => "read"}
+				expect(job).not.to have_keys("environment")
+				expect(job.to_s).not.to be =~ /secrets\.|github\.token|id-token/
+				expect(checkout.fetch("with")).to be == {"ref" => reference, "persist-credentials" => false}
+				expect(ruby.fetch("with")).to be == {"ruby-version" => "jruby-9.4"}
+				expect(job.fetch("steps")[3].fetch("run")).to be == "bundle exec rake compile"
+			end
+		end
+		
+		it "publishes after every platform build without using the shared cache" do
+			configure(platforms.merge("x86_64-linux" => platforms.fetch("java").merge("files" => ["lib/example.so"])))
+			setup.update
+			jobs = workflow("publish").fetch("jobs")
+			job = jobs.fetch("publish")
+			
+			expect(jobs.to_s).not.to be(:include?, "bundler-cache")
+			expect(job.fetch("needs")).to be == ["inspect", "package-java", "package-x86_64-linux"]
+			expect(job.fetch("if")).to be == "!cancelled() && needs.inspect.outputs.release == 'true' && (github.run_attempt > 1 || (needs.package-java.result == 'success' && needs.package-x86_64-linux.result == 'success'))"
+			attest = job.fetch("steps").find{|step| step["id"] == "attest"}
+			expect(attest.fetch("with")).to be == {"subject-path" => "${{ steps.build.outputs.packages }}\npkg/release.json\n"}
+		end
+		
+		it "fails the required check if a platform build fails" do
+			configure(platforms)
+			setup.update
+			job = workflow("validate").fetch("jobs").fetch("validate")
+			
+			expect(job).to have_keys("name" => be == "Release validation", "needs" => be == ["package-java"], "if" => be == "always()")
+			expect(job.fetch("steps").last.fetch("run")).to be == "bundle exec bake gem:github:release:verify"
+		end
+		
+		it "rejects an invalid platform before changing any files" do
+			configure("java" => {"ruby" => "jruby-9.4"})
+			
+			expect{setup.update}.to raise_exception(ArgumentError, message: be =~ /requires ruby, build and files/)
+		end
+	end
 end
